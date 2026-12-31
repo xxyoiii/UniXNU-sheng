@@ -264,14 +264,25 @@ jobs:
 
       - name: tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
-          BISON_PREFIX=$(brew --prefix bison)
+          # macos-26-intel runner image already ships Homebrew llvm@20, cmake, ninja,
+          # rustup, zstd, openssl@3, pkgconf and Go. Do NOT install unversioned
+          # llvm/lld/cmake/... here: Homebrew has no x86_64 Tahoe bottles and would
+          # compile LLVM from source for hours. Install only small missing tools.
+          brew install dtc mtools unifdef glslang
+          LLVM_PREFIX=$(brew --prefix llvm@20)
+          if [ -x "$LLVM_PREFIX/bin/lld-link" ]; then
+            LLD_PREFIX="$LLVM_PREFIX"
+          else
+            brew install lld@20
+            LLD_PREFIX=$(brew --prefix lld@20)
+          fi
+          # ipsw: build from source with the preinstalled Go toolchain.
+          GOBIN="$HOME/go/bin" go install github.com/blacktop/ipsw/cmd/ipsw@latest
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
             echo "$HOME/.cargo/bin"
-            echo "$BISON_PREFIX/bin"
+            echo "$HOME/go/bin"
+            echo "$LLD_PREFIX/bin"
           } >> "$GITHUB_PATH"
           TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
           mkdir -p "$TOOLCHAIN_DIR"
