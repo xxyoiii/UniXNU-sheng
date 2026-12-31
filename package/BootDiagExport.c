@@ -1091,6 +1091,24 @@ UNIXNU_PEN_SYSCTL(unixnu_pen_decode_min, sheng_pen_decode_min, 60u, 1000u,
                   "Stylus 0x1d capacitive decode floor (60..1000, default 260)");
 #undef UNIXNU_PEN_SYSCTL
 
+// What launchd got at boot in place of Apple's list of jobs that may be disabled (BootWatchdogPolicy.c, macOS): error is 0 when the list
+// was made and -1 when it was not wanted, served is 1 once launchd opened it.
+extern volatile int sheng_launchd_view_status __attribute__((weak_import));
+extern volatile int sheng_launchd_view_served __attribute__((weak_import));
+extern volatile int sheng_launchd_view_labels __attribute__((weak_import));
+extern volatile int sheng_launchd_user_files __attribute__((weak_import));
+static int unixnu_launchd_lists SYSCTL_HANDLER_ARGS {
+#pragma unused(oidp, arg1, arg2)
+  if (!&sheng_launchd_view_status) return ENOTSUP;
+  char text[80];
+  const int len = snprintf(text, sizeof(text), "error=%d served=%d labels=%d user_files=%d", sheng_launchd_view_status,
+                           sheng_launchd_view_served, sheng_launchd_view_labels, sheng_launchd_user_files);
+  return SYSCTL_OUT(req, text, (size_t)len + 1);
+}
+static const char d_launchd_lists[] BDE_DC = "launchd's list of jobs that may be disabled, as extended at boot";
+SYSCTL_PROC(_kern, OID_AUTO, unixnu_launchd_lists, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_LOCKED, NULL, 0, unixnu_launchd_lists, "A",
+            d_launchd_lists);
+
 static int unixnu_pm_settings SYSCTL_HANDLER_ARGS {
 #pragma unused(oidp, arg1, arg2)
   const uint32_t mode = sheng_power_read_mode();
