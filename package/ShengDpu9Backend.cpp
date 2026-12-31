@@ -2247,6 +2247,7 @@ static bool pollDeferredDetachLocked(Dpu9State &st, bool &wake) {
 
 static bool dpu9RunDeferredStop(Dpu9State *st, uint64_t expectedEpoch) {
     if (!st || !gDpu9HwLock || expectedEpoch == 0u) return false;
+    FlipHold hold;
     bool wake = false;
     bool reschedule = false;
     uint32_t retryMs = kDeferredStopLatchRetryMs;
@@ -2316,6 +2317,7 @@ static bool dpu9RunDeferredStop(Dpu9State *st, uint64_t expectedEpoch) {
 static void dpu9Stop(void *ctx) {
     auto *st = static_cast<Dpu9State *>(ctx);
     if (!st) return;
+    FlipHold hold;
     bool wake = false;
     hwLock();
     const uint64_t myEpoch = ++st->lifecycleEpoch;
@@ -3001,6 +3003,7 @@ static uint32_t dpu9FinishRefreshLocked(Dpu9State &st, const RefreshLatch &latch
 static bool dpu9SetRefreshRate(void *ctx, uint32_t hz) {
     auto *st = static_cast<Dpu9State *>(ctx);
     if (!st) return false;
+    FlipHold hold;
     hwLock();
     const RefreshMode *target = refreshModeForHz(hz);
     const bool allowed = st->started && target != nullptr;
@@ -3429,6 +3432,7 @@ bool sheng_dpu9_dp_scaler(bool acquire) {
 // (dropping hwLock across sleeps).
 bool sheng_dpu9_release_dma45(void) {
     if (!gDpu9HwLock) return false;
+    FlipHold hold;
     hwLock();
     if (!gDpu9.started || !gDpu9.io.rdMdp || !gDpu9.io.wrMdp) { hwUnlock(); return false; }
     // CTL_FLUSH merges writes. Changing routing before the frame latches

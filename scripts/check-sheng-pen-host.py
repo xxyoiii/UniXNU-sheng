@@ -86,8 +86,11 @@ board_toml = (ROOT / 'board.toml').read_text(encoding='utf-8')
 if 'touch-pen' in board_toml:
     raise SystemExit('FAIL: board.toml must remain default-off (no touch-pen boot-arg)')
 touch_probe = (PACKAGE / 'TouchProbe.cpp').read_text(encoding='utf-8')
-start = touch_probe.index('if (work & TouchDisplayWake) {')
+start = touch_probe.index('if (work & (TouchDisplayWake | TouchRefreshChanged)) {')
 branch = touch_probe[start:touch_probe.index('const auto lidAction', start)]
-if 'touch_wake_scan_live(' not in branch or 'lastCounter' in branch:
-    raise SystemExit('FAIL: TouchDisplayWake branch must keep using touch_wake_scan_live alone')
+if 'touch_wake_scan_live(' not in branch or 'armPenReapply();' not in branch:
+    raise SystemExit('FAIL: wake branch must keep touch_wake_scan_live and pen reapply')
+refresh_at = branch.index('if (work & TouchRefreshChanged) {')
+if 'lastCounter' in branch[:refresh_at]:
+    raise SystemExit('FAIL: display wake must not reset lastCounter; refresh rebuild is gated')
 print('PASS: sheng pen host tests (model only)')

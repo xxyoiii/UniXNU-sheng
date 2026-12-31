@@ -53,13 +53,17 @@ if 'sheng_panel_rate_probe();' not in body(standby, 'extern "C" void sheng_displ
 
 backend = (PACKAGE / 'ShengDpu9Backend.cpp').read_text()
 flushes = ('sm8550_dpu9::kCtlFlush, ', 'programCtl0Mixers(')   # a write of the register, and the function that ends in one
-held = [body(backend, name) for name in ('static bool dpu9Present(', 'static bool dpu9Blank(')]
+held = [body(backend, name) for name in ('static bool dpu9PresentWithBackground(', 'static bool dpu9Blank(',
+                                         'static void dpu9Stop(', 'static bool dpu9RunDeferredStop(Dpu9State *st, uint64_t expectedEpoch) {',
+                                         'bool sheng_dpu9_release_dma45(', 'static bool dpu9SetRefreshRate(')]
 for text in held:
-    if 'FlipHold hold;' not in text or text.index('FlipHold hold;') > min(text.index(f) for f in flushes if f in text):
+    hits = [text.index(f) for f in flushes if f in text]
+    if 'FlipHold hold;' not in text or (hits and text.index('FlipHold hold;') > min(hits)):
         fail(f'{text.splitlines()[0]} programs CTL 0 without holding off a rate switch')
-mixers = body(backend, 'static void programCtl0Mixers(')
+counted = held + [body(backend, name) for name in ('static void programCtl0Mixers(',
+    'static bool pollDeferredDetachLocked(', 'static uint32_t dpu9SwitchRefreshLocked(')]
 for flush in flushes:
-    if backend.count(flush) != sum(text.count(flush) for text in (*held, mixers)):
+    if backend.count(flush) != sum(text.count(flush) for text in counted):
         fail('something else than a flip or a blank flushes CTL 0')
 
 export = (PACKAGE / 'BootDiagExport.c').read_text()
