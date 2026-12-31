@@ -203,6 +203,10 @@ revision = "46b3bcfd634b5dfc3276d9299291d51598a9de23"
 command = "python3 scripts/check-companion-pins.py"
 result = "Updated companion-pins.toml for v1.0.1 to UniXNU e839161d2405ef2fcb4bea26ba72e6203aabc1bf (PR #457, including Adreno740 #48, GopFramebuffer #32, and NativeMetal #140) and NativeMetal 6e484f522ef620d1fa93a58a32f3f27ea054b43e (PR #140), keeping uefi-sheng f8cd5789f33614fabee0901fbb512b050efbaa58; check-companion-pins.py PASS."
 
+[[area.evidence]]
+kind = "source"
+reference = "board.toml"
+result = "macOS 27.3 (26C5035r) sets adt.product.u32 partially-occluded-display = 0 and adds two CoreUI part=9 text_fixups (total 6, below CS_TEXT_FIXUP_MAX=32) so rotated desktops are not letterboxed into a safe_aperture rect, and adds dpu-layers=1 to use the single-layer full-frame path; verified full-screen rendering without borders on Xiaomi Pad 6S Pro."
 [[area]]
 id = "firmware"
 status = "implemented"
@@ -747,6 +751,15 @@ revision = "b9dd283e650695ecda97f3a9ae8e56993ca423b9"
 command = "python3 scripts/check-sheng-dpu9-frontend-host.py && python3 scripts/check-dpu9-backend-host.py"
 result = "ASan and UBSan passed against GopFramebuffer 9c23b508 and SM8550 e595ea04. The staged backend matched full register programming through desktop rotation, split cursor crops and NV12/P010 movement, including a three-slot video case. With linear RGB and DP idle, 240 combined updates took 960 mock writes versus 19920 for forced full programming. The unmodified GOP header also passed the compatibility tests. Device retest pending."
 
+[[area.evidence]]
+kind = "source"
+reference = "scripts/build-gop-legacy-display-27.py"
+result = "macOS builds pin RGBLayer and YUVLayer MinScaleFraction/MaxScale to 1 on a build-tree copy of NativeLegacyDisplay.cpp (leaving upstream GopFramebuffer FullFrameRequired, IOMFBSupportsRotation=false and IOMFBDisableFlip unchanged) and run macOS with dpu-layers=1; 0/90/180/270 rotation via SLSSetDisplayRotation renders full native 3048x2032 frames with aligned touch on 26C5035r hardware."
+
+[[area.evidence]]
+kind = "source"
+reference = "package/ShengAls.c"
+result = "macOS 27.3 (26C5035r) extends the existing QSH SNS_CLIENT_SVC ALS client with a 10 Hz accel stream and pure-integer LPF, hysteresis and dwell-filtered orientation quadrants, publishing ShengOrient and ShengOrientSeq via IORegistry without new kernel boot arguments; 4-way physical orientation mapping calibrated on device."
 [[area]]
 id = "input"
 status = "implemented"
@@ -883,11 +896,15 @@ revision = "4e7314ce8fe6fd7e55b3b89087dbd467bb013993"
 command = "python3 scripts/check-vmm-hide-policy-host.py && python3 scripts/check-touch-lid-host.py && python3 scripts/check-touch-wake-host.py"
 result = "The pinned macOS process matcher accepted WindowServer and rejected partial and case-changed names. The entry list fits in 197 bytes and the iPadOS fixture has no such list. The touch lid and wake host models passed."
 
+[[area.evidence]]
+kind = "source"
+reference = "package/HidInputProbe.cpp"
+result = "On macOS when offline-hid-input is enabled and vkbd (default 1) is nonzero, spawns and starts both ShengVkbdDevice keyboard and control instances through the existing IOHIDDevice preModLoad/postModLoad ABI flow; verified on 26C5035r hardware with 0x0 setReport delivery."
 [[area]]
 id = "keyboard"
 status = "device-verified"
 components = []
-paths = ["package/Keyboard*", "package/Wn8030*", "package/tests/wn8030*", "scripts/check-wn8030-host.py", "package/tests/keyboard*", "scripts/check-keyboard-*-host.py", "scripts/build-gop-legacy-display-27.py", "package/LidClamshell.h", "package/QcomDevAuth.cpp", "package/QcomTeeWire.h", "package/QcomTeeMsg*", "package/ShengDevauth*", "package/ShengRpmb*", "package/tests/qcom_tee_wire_host.c", "package/tests/devauth*", "package/tests/qcomtee*", "scripts/check-qcom-tee-wire-host.py", "scripts/check-devauth-host.py", "scripts/check-qcomtee-host.py", "scripts/check-log-formats.py", "scripts/stage-devauth-firmware.py"]
+paths = ["package/Keyboard*", "package/Wn8030*", "package/tests/wn8030*", "scripts/check-wn8030-host.py", "package/tests/keyboard*", "scripts/check-keyboard-*-host.py", "scripts/build-gop-legacy-display-27.py", "package/LidClamshell.h", "package/QcomDevAuth.cpp", "package/QcomTeeWire.h", "package/QcomTeeMsg*", "package/ShengDevauth*", "package/ShengRpmb*", "package/tests/qcom_tee_wire_host.c", "package/tests/devauth*", "package/tests/qcomtee*", "scripts/check-qcom-tee-wire-host.py", "scripts/check-devauth-host.py", "scripts/check-qcomtee-host.py", "scripts/check-log-formats.py", "scripts/stage-devauth-firmware.py", "package/ShengVkbdDevice.cpp"]
 inputs = ["Nanosic WN8030 keyboard controller on I2C9 (QUP2 SE1 at 0x884000, client 0x4c, GIC SPI 583); interrupt GPIO 62, reset GPIO 58, sleep GPIO 57, status GPIO 56, supplies vreg_l12b_1p8 and vreg_l13b_3p3, from sm8550-xiaomi-sheng.dts of https://github.com/ianchb/sm8550-mainline.", "Lid and tablet-mode hall sensors on GPIO 171 and 172, active low.", "The controller RAM image nanosic/MCU_Upgrade.bin pinned in proprietary-files.txt.", "SmartCoverServiceFilter.plugin and the IOHIDFamily-2238.120.5 event driver of iPadOS 27.0.1 (24A446)."]
 configuration = ["keyboard=1 starts the driver. keyboard-khz selects 1000 (default), 400 or 100 kHz; keyboard-backlight sets the backlight from 0 (default) to 100.", "The supplies use active TCS 2 of the apps RSC under AppsSmmuLock, as the microphone and USB rails do.", "The iPadOS 27 build compiles KeyboardCover.cpp with the source interface command of NativeHidInput and embeds the pinned image."]
 procedure = ["Run scripts/extract-files.py --section Keyboard before building.", "Run scripts/check-wn8030-host.py, scripts/check-qcom-tee-wire-host.py, scripts/check-keyboard-cover-host.py, scripts/check-keyboard-service-host.py and scripts/check-geni-i2c-host.py.", "Boot with the cover attached, verify MiAuth completion past 10 minutes without lockout, type, use the touchpad, fold the cover behind the tablet, close it and detach it, then read the K and KA rows of the boot log."]
@@ -1095,6 +1112,15 @@ revision = "4e7314ce8fe6fd7e55b3b89087dbd467bb013993"
 command = "python3 scripts/check-keyboard-cover-host.py && python3 scripts/check-keyboard-service-host.py"
 result = "The shared archive builder retained the keyboard cover components. Host checks passed for 8189 macOS and 5200 iPadOS keyboard HID cases, plus 123 keyboard service cases."
 
+[[area.evidence]]
+kind = "source"
+reference = "package/ShengVkbdDevice.cpp"
+result = "Two IOHIDDevice instances separate concerns: keyboard 0x0627:0x0001 (6KRO Report 1 + Consumer Report 2, 3 s stuck-key watchdog) and vendor-page control 0x27c6:0x9969 (Feature ID 7). Userspace opens only the vendor-page control so TCC does not reject it with kIOReturnNotPermitted; on-screen keyboard typing and lock/loginwindow input verified on macOS 27.3."
+
+[[area.evidence]]
+kind = "source"
+reference = "package/KeyboardCover.cpp"
+result = "Publishes read-only ShengCoverAttached from link.attached on attach, detach and resume so companion auto-hide tracks physical cover state even though the cover HID device node persists across detach."
 [[area]]
 id = "gpu"
 status = "implemented"
@@ -1686,6 +1712,10 @@ revision = "4e7314ce8fe6fd7e55b3b89087dbd467bb013993"
 command = "python3 scripts/check-sheng-dp-host.py && python3 scripts/check-sheng-dp-pipe-host.py"
 result = "The external timing query preserved the live request. Repeated family queue clears kept the CTL_1 slot pinned until confirmation or a completed stop. Both C and C++ DisplayPort core tests passed 302 checks each and the pipe suite passed 2054. External output and mirroring still need device testing."
 
+[[area.evidence]]
+kind = "source"
+reference = "scripts/build-gop-legacy-display-27.py"
+result = "macOS build links ShengVkbdDevice into the late driver archive and applies only scale-limit edits on a private source copy; USB drivers and policies unchanged. Virtual keyboard reports USB transport VID 0x0627 PID 0x0001 CountryCode 0 and install.sh writes keyboardtype 1-1575-0=40."
 [[area]]
 id = "network"
 status = "implemented"
@@ -2140,7 +2170,7 @@ result = "Packed 64-bit generation/lid-intent CAS state, WillSleep gSource reset
 id = "packaging"
 status = "implemented"
 components = ["DarwinBoot", "XnuPrelink", "SoftwareAES"]
-paths = ["scripts/capture-sheng-camera.sh", "scripts/usb-xhci-26C5035r.json", "scripts/usb-xdci-26C5035r.json", "scripts/run-sheng-unattended.sh", "scripts/gen-board-abi.py", "board.toml", "scripts/*payload*", "scripts/*image*", "scripts/*flash*", "patches/**", "package/Kit.toml", "scripts/package.sh", "scripts/cycle*", "scripts/export-*", "scripts/make-sheng-adt.py", "reports/**", "scripts/macos-lab/**", "scripts/package-sheng-probe.py", "scripts/repack-sheng-boot.py", "scripts/prepare-macos-install.py", "scripts/restore-macos-images.py", "scripts/prepare-sheng-gpu-lab.py", "scripts/make-userdata-full.py", "scripts/arm-sheng-recovery-return.py"]
+paths = ["scripts/capture-sheng-camera.sh", "scripts/usb-xhci-26C5035r.json", "scripts/usb-xdci-26C5035r.json", "scripts/run-sheng-unattended.sh", "scripts/gen-board-abi.py", "board.toml", "scripts/*payload*", "scripts/*image*", "scripts/*flash*", "patches/**", "package/Kit.toml", "scripts/package.sh", "scripts/cycle*", "scripts/export-*", "scripts/make-sheng-adt.py", "reports/**", "scripts/macos-lab/**", "scripts/package-sheng-probe.py", "scripts/repack-sheng-boot.py", "scripts/prepare-macos-install.py", "scripts/restore-macos-images.py", "scripts/prepare-sheng-gpu-lab.py", "scripts/make-userdata-full.py", "scripts/arm-sheng-recovery-return.py", "scripts/build-tablet-ui.py", "tools/tablet-ui/**"]
 inputs = ["Prelinked kernel, hardware DTB, generated ADT, trust cache, Data seed, platform identity and firmware DTB."]
 configuration = ["The 27 archive recipe builds the fileset comparison kernel with --lto; the reference builder validates its inputs and output digest before reuse.", "The macOS desktop payload is a 256 MiB logical volume with a one-second Boot default. kernel.patch_series selects ARM64, SoC, OS and device series in order."]
 procedure = ["Build kernel and package, then payload with --unique-chip-id and the selected trust-cache/Data inputs.", "Run ./unixnu bootimg -D ../UniXNU-sheng --uefi ../uefi-sheng --dtb <firmware.dtb> and inspect the assembly report."]
@@ -2477,6 +2507,10 @@ revision = "4e7314ce8fe6fd7e55b3b89087dbd467bb013993"
 command = "python3 scripts/check-dpu9-planar-host.py"
 result = "Regenerated 29 methods, 211 names and the original bindings for slots 100 and 471. Missing planar and original bindings were rejected. The 24A446 fixture retained its timeout callback and fallback accessors."
 
+[[area.evidence]]
+kind = "source"
+reference = "scripts/build-tablet-ui.py"
+result = "Builds arm64 ShengTabletUI.app and helper tools with ad-hoc 16 KiB-page codesigning and packages a LaunchAgent plus install/uninstall scripts. LaunchAgent omits StandardOutPath/StandardErrorPath and uses bootout/enable/bootstrap/enable; app redirects logs to ~/Library/Logs/ShengTabletUI.log. Cold-boot auto-start verified on macOS 27.3."
 [[area]]
 id = "diagnostics"
 status = "implemented"
@@ -2940,6 +2974,10 @@ revision = "611012b11eaf63c5c9631144757cf74af945e759"
 command = "python3 scripts/check-dpu9-video-diag-host.py && python3 scripts/check-plane-diag-host.py && python3 scripts/check-log-formats.py"
 result = "Verified the motion and video rows with absent counters, ordered values, maximum values and the report length guard. Plane and video store parsing passed. All 183 IOLog calls used literal formats. Motion counts successful submissions. Panel confirmation still uses the layer latch counters."
 
+[[area.evidence]]
+kind = "source"
+reference = "package/tests/qsh_als_host.c"
+result = "Host tests cover orientation unit scaling, dwell, hysteresis, flat deadzone and batched QSH events; scripts/check-qsh-als-host.py reports PASS qsh_als: 436 checks on the macOS build host."
 [[area]]
 id = "arm64e-os"
 status = "planned"
