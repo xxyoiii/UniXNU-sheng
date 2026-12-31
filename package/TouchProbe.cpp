@@ -561,7 +561,7 @@ bool configureClock(Session &s, unsigned hz) {
 extern "C" int armcpu_spi_attach(uint32_t, bool, void (*)(void *), void *, uint32_t *, uint64_t *) __attribute__((weak_import));
 extern "C" int armcpu_spi_share(uint32_t, void (*)(void *), void *) __attribute__((weak_import));
 extern "C" {volatile uint32_t native_touch_irq_stats[4];}   // [0] 0 not armed, 1 armed, 2 attach failed, [1] interrupts, [2] spurious, [3] attach status
-enum : uint32_t { TouchFrameReady = 1, TouchDisplayWake = 2, TouchPowerChanged = 4, TouchLidChanged = 8 };
+enum : uint32_t { TouchFrameReady = 1, TouchDisplayWake = 2, TouchPowerChanged = 4, TouchLidChanged = 8, TouchRefreshChanged = 16 };
 static uint32_t gTouchWork;
 static int gTouchCharger = -1;
 
@@ -789,6 +789,9 @@ extern "C" { volatile uint32_t native_touch_detect[3]; }
 extern "C" uint32_t native_touch_pin_level(void) {return gTouchPin ? gTouchPin[0x4 / 4] & 1u : 2u;}
 extern "C" void sheng_touch_post_display_wake(void) {
     queueTouchWork(TouchDisplayWake);
+}
+extern "C" void sheng_touch_refresh_changed(void) {
+    queueTouchWork(TouchRefreshChanged);
 }
 static bool armTouchIrq(Session &s) {
     gTouchPin = reinterpret_cast<volatile uint32_t *>(s.tlmmIrq.va);
@@ -1221,7 +1224,7 @@ static void touchThread(void *, wait_result_t) {
             }
 #endif
             const uint32_t work = __atomic_exchange_n(&gTouchWork, 0u, __ATOMIC_ACQ_REL);
-            if (work & TouchDisplayWake) {
+            if (work & (TouchDisplayWake | TouchRefreshChanged)) {
                 native_touch_wake_diag[0] = native_touch_wake_diag[0] + 1;
                 IOSleep(30);
                 struct nvt_fw_info winfo = {};
@@ -1236,7 +1239,12 @@ static void touchThread(void *, wait_result_t) {
                 native_touch_wake_diag[5] = winfo.fw_ver;
                 if (!touch_wake_scan_live(firmware, peeks, TOUCH_WAKE_PEEKS)) {
                     native_touch_wake_diag[2] = native_touch_wake_diag[2] + 1;
-                    native_touch_wake_diag[4] = static_cast<uint32_t>(restoreScan(true));
+                    int reloadRc = -1;
+                    for (unsigned attempt = 0; attempt < 2 && reloadRc; ++attempt) {
+                        if (attempt) IOSleep(50);
+                        reloadRc = restoreScan(true);
+                    }
+                    native_touch_wake_diag[4] = static_cast<uint32_t>(reloadRc);
                     // A reload can leave a stale TLMM latch behind.
                     if (gTouchPin) {
                         gTouchPin[0xc / 4] = 0;
@@ -1247,6 +1255,18 @@ static void touchThread(void *, wait_result_t) {
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
                     armPenReapply();
 #endif
+                    // A live controller can keep streaming after a refresh change with a shifted
+                    // raw baseline; rebuild the host reference so those frames are not read as a palm.
+                    if (work & TouchRefreshChanged) {
+                        if (hadContacts) {
+                            publish(0, kNoContacts);
+                            hadContacts = false;
+                            native_touch_contacts = 0;
+                        }
+                        nvt_touch_rebuild(s->core, NVT_REBUILD_KINDS);  // refresh rebuild: leave lid/heal counters untouched
+                        lastCounter = 0xffffffffu;
+                        touch_doze_contact(&doze, mach_absolute_time());
+                    }
                 }
                 // The interrupt is edge-triggered: a line that is already high gives no further edge, so read that frame now.
                 if ((rd32(s->tlmmIrq.va, 4) & 1) != 0) queueTouchWork(TouchFrameReady);
@@ -1282,7 +1302,7 @@ static void touchThread(void *, wait_result_t) {
                 lastCounter = 0xffffffffu;
                 touch_doze_contact(&doze, mach_absolute_time());
             }
-            if ((work & (TouchPowerChanged | TouchDisplayWake | TouchLidChanged)) ||
+            if ((work & (TouchPowerChanged | TouchDisplayWake | TouchLidChanged | TouchRefreshChanged)) ||
                 lidAction == TouchLidLift || lidAction == TouchLidRebuild) syncModes();
 #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
             if (penMode != 0u && penModeNeedsReapply && !touchResting()) {
@@ -1517,7 +1537,7 @@ static void touchThread(void *, wait_result_t) {
                 if ((++tick & 15) == 0) rows(*s);
             } while (false);
             if (busErrors >= 5 || badHeaders >= 20) {
-                restoreScan(busErrors >= 5);
+                restoreScan(true);
                 continue;
             }
             if (!highResponse || lidFeed.lifted) {
