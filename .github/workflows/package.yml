@@ -53,6 +53,14 @@ on:
         description: "Required SHA-256 when data_seed_url is supplied"
         type: string
         default: ""
+      macos_first_lba:
+        description: "Dual-boot: first LBA of the 'macos' GPT partition (rewrites board.toml [userdata] first_lba)"
+        type: string
+        default: ""
+      macos_last_lba:
+        description: "Dual-boot: last LBA of the 'macos' GPT partition (rewrites board.toml [userdata] last_lba; must be given with macos_first_lba)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -190,6 +198,52 @@ jobs:
           path: uefi-sheng
           submodules: false
 
+      - name: dual-boot patches (macos partition, geometry, Data size)
+        env:
+          MACOS_FIRST_LBA: ${{ inputs.macos_first_lba }}
+          MACOS_LAST_LBA: ${{ inputs.macos_last_lba }}
+          INPUT_DATA_GIB: ${{ inputs.data_size_gib }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          first_in = (os.environ.get('MACOS_FIRST_LBA') or '').strip()
+          last_in = (os.environ.get('MACOS_LAST_LBA') or '').strip()
+          data_in = (os.environ.get('INPUT_DATA_GIB') or '').strip()
+          if first_in or last_in:
+              assert first_in.isdigit() and last_in.isdigit(), 'macos_first_lba / macos_last_lba must both be integers'
+              first, last = int(first_in), int(last_in)
+              assert 0 < first <= last < 1 << 32, 'invalid macos LBA range'
+              old = 'static const char wanted[] = "userdata";'
+              new = 'static const char wanted[] = "macos";'
+              hits = []
+              for base in (Path('device'), Path('UniXNU')):
+                  for p in base.rglob('RootLayout.h'):
+                      text = p.read_text()
+                      if old in text:
+                          p.write_text(text.replace(old, new))
+                          hits.append(str(p))
+              assert hits, 'RootLayout.h with userdata lookup not found'
+              print('macos partition patch:', ', '.join(hits))
+              board = Path('device/board.toml')
+              text = board.read_text()
+              pat = re.compile(r'(\["userdata"\]\s*\n"first_lba" = )(\d+)(\s*\n"last_lba" = )(\d+)')
+              m = pat.search(text)
+              assert m, 'board.toml [userdata] block not found'
+              board.write_text(text[:m.start(2)] + str(first) + text[m.end(2):m.start(4)] + str(last) + text[m.end(4):])
+              print(f'macos geometry: first_lba={first} last_lba={last} ({(last - first + 1) * 4096 / 2**30:.4f} GiB)')
+          if data_in:
+              assert data_in.isdigit() and int(data_in) > 0, 'data_size_gib must be a positive integer'
+              data_gib = int(data_in)
+              board = Path('device/board.toml')
+              text = board.read_text()
+              patched = re.sub(r'(?m)^(\s*"?data_gib"?\s*=\s*)\d+', lambda m: m.group(1) + str(data_gib), text)
+              assert patched != text, 'no data_gib entries found in board.toml'
+              board.write_text(patched)
+              print('data_gib ->', data_gib)
+          PY
+
       - name: select Xcode
         run: |
           XCODE_DEV=""
@@ -294,7 +348,7 @@ jobs:
           path: |
             ${{ steps.refs.outputs.work_dir }}/runtime/data.dbr
             ${{ steps.refs.outputs.work_dir }}/runtime/inputs.json
-          key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}-${{ steps.refs.outputs.effective_page }}
+          key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}-${{ steps.refs.outputs.effective_page }}-${{ inputs.data_size_gib }}d-${{ inputs.macos_first_lba }}-${{ inputs.macos_last_lba }}
 
       - name: prepare preserved Data seed
         if: steps.refs.outputs.uses_seed == 'true'
@@ -360,7 +414,7 @@ jobs:
           path: |
             ${{ steps.refs.outputs.work_dir }}/runtime/data.dbr
             ${{ steps.refs.outputs.work_dir }}/runtime/inputs.json
-          key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}-${{ steps.refs.outputs.effective_page }}
+          key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}-${{ steps.refs.outputs.effective_page }}-${{ inputs.data_size_gib }}d-${{ inputs.macos_first_lba }}-${{ inputs.macos_last_lba }}
 
       - name: installation seed backup
         if: always() && steps.refs.outputs.uses_seed == 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.refs.outputs.work_dir)) != ''
