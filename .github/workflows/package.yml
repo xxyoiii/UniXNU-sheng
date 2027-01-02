@@ -264,44 +264,120 @@ jobs:
 
       - name: tools
         run: |
-          # macos-26-intel runner image already ships Homebrew llvm@20, cmake, ninja,
-          # rustup, zstd, openssl@3, pkgconf and Go. Do NOT install unversioned
-          # llvm/lld/cmake/... here: Homebrew has no x86_64 Tahoe bottles and would
-          # compile LLVM from source for hours. Install only small missing tools.
-          brew install dtc mtools unifdef bison
-          LLVM_PREFIX=$(brew --prefix llvm@20)
-          BISON_PREFIX=$(brew --prefix bison)
-          UNIFDEF_PREFIX=$(brew --prefix unifdef)
-          if [ -x "$LLVM_PREFIX/bin/lld-link" ]; then
-            LLD_PREFIX="$LLVM_PREFIX"
-          else
-            # Ignore build dependencies here: preinstalled llvm@20/zstd satisfy the
-            # bottle, while upgrading cmake from source would add ~30 minutes.
-            brew install --ignore-dependencies lld@20
-            LLD_PREFIX=$(brew --prefix lld@20)
+          set -euo pipefail
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          export HOMEBREW_NO_INSTALL_CLEANUP=1
+
+          # Homebrew no longer publishes macOS Intel bottles for LLVM or lld, so building
+          # them from source takes hours. Install prebuilt osx-64 packages from
+          # conda-forge, build mtools from GNU source, and use the prebuilt ipsw.
+          MAMBA_ROOT="$HOME/mamba-root"
+          mkdir -p "$MAMBA_ROOT"
+          if [ ! -x "$HOME/micromamba" ]; then
+            curl -fsSL -o "$HOME/micromamba" "https://github.com/mamba-org/micromamba-releases/releases/latest/download/micromamba-osx-64"
+            chmod +x "$HOME/micromamba"
           fi
-          # ipsw + glslang: shipped as compressed prebuilt binaries in ci-tools/ so
-          # the build does not depend on slow/flaky GitHub release-asset downloads.
-          TOOLS_BIN="$RUNNER_TEMP/tools/bin"
-          mkdir -p "$TOOLS_BIN"
-          echo "=== tools: installing bundled prebuilt ipsw/glslang ==="
-          gzip -dc "$(pwd)/device/ci-tools/ipsw.gz" > "$TOOLS_BIN/ipsw"
-          chmod +x "$TOOLS_BIN/ipsw"
-          gzip -dc "$(pwd)/device/ci-tools/glslang.gz" > "$TOOLS_BIN/glslang"
-          chmod +x "$TOOLS_BIN/glslang"
-          ln -sf glslang "$TOOLS_BIN/glslangValidator"
-          # Make the freshly installed tools visible both to this step's checks and to later steps.
-          export PATH="$HOME/.cargo/bin:$TOOLS_BIN:$LLVM_PREFIX/bin:$BISON_PREFIX/bin:$LLD_PREFIX/bin:$UNIFDEF_PREFIX/bin:$PATH"
-          {
-            echo "$HOME/.cargo/bin"
-            echo "$TOOLS_BIN"
-            echo "$LLVM_PREFIX/bin"
-            echo "$BISON_PREFIX/bin"
-            echo "$LLD_PREFIX/bin"
-            echo "$UNIFDEF_PREFIX/bin"
-          } >> "$GITHUB_PATH"
+          export MAMBA_ROOT_PREFIX="$MAMBA_ROOT"
+          "$HOME/micromamba" create -y -p "$HOME/llvm-toolchain" -c conda-forge --override-channels \
+            'llvm-tools=23.1.7' 'clang=23.1.7' 'lld=23.1.7' 'dtc=1.7.2' 'bison=3.8.2' 'flex=2.6.4' 'unifdef=2.12' 'glslang=16.7.0'
+          CONDA_PREFIX="$HOME/llvm-toolchain"
+
+          MTOOLS_DIR="$HOME/mtools-src"
+          mkdir -p "$MTOOLS_DIR" "$HOME/mtools"
+          curl -fsSL -o "$HOME/mtools.tar.gz" "https://ftp.gnu.org/gnu/mtools/mtools-4.0.51.tar.gz"
+          tar -xzf "$HOME/mtools.tar.gz" -C "$MTOOLS_DIR" --strip-components=1
+          (cd "$MTOOLS_DIR" && ./configure --prefix="$HOME/mtools" --disable-floppyd --disable-xattr >/dev/null && make -j4 >/dev/null && make install >/dev/null)
+
+          IPSW_DIR="$HOME/ipsw"
+          mkdir -p "$IPSW_DIR"
+          curl -fsSL -o "$HOME/ipsw.tar.gz" "https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz"
+          tar -xzf "$HOME/ipsw.tar.gz" -C "$IPSW_DIR"
+          IPSW_BIN="$(find "$IPSW_DIR" -type f -name ipsw | head -n 1 || true)"
+          [ -n "$IPSW_BIN" ] || { echo "ipsw binary not found under $IPSW_DIR" >&2; exit 1; }
+          chmod +x "$IPSW_BIN"
+
+          LLVM_PREFIX=/usr/local/opt/llvm
+          LLD_PREFIX=/usr/local/opt/lld
+          sudo mkdir -p "$LLVM_PREFIX/bin" "$LLD_PREFIX/bin"
+          sudo chown -R "$(id -un)" "$LLVM_PREFIX" "$LLD_PREFIX"
           TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
           mkdir -p "$TOOLCHAIN_DIR"
+          TOOLBIN="$(pwd)/toolbin"
+          mkdir -p "$TOOLBIN"
+
+          link_llvm_tool() {
+            name="$1"
+            dest="$2"
+            for cand in "$CONDA_PREFIX/bin/$name" "$CONDA_PREFIX/bin/$name-23"; do
+              if [ -x "$cand" ]; then
+                ln -sf "$cand" "$dest/$name"
+                return 0
+              fi
+            done
+            return 1
+          }
+
+          # Keep Xcode clang as the kernel compiler: conda clang is not put on PATH.
+          CLANG_SRC=""
+          for cand in "$CONDA_PREFIX/bin/clang-23" "$CONDA_PREFIX/bin/clang"; do
+            if [ -x "$cand" ]; then
+              CLANG_SRC="$cand"
+              break
+            fi
+          done
+          [ -n "$CLANG_SRC" ] || { echo "no conda clang binary found" >&2; ls "$CONDA_PREFIX/bin" >&2; exit 1; }
+          ln -sf "$CLANG_SRC" "$LLVM_PREFIX/bin/clang"
+
+          # Link every llvm-* tool, stripping conda's -23 suffix. Later build stages use
+          # tools beyond the UEFI set (for example llvm-readelf when patching the payload).
+          for f in "$CONDA_PREFIX/bin/"llvm-*; do
+            [ -x "$f" ] || continue
+            tool_name="$(basename "$f")"
+            tool_name="${tool_name%-23}"
+            ln -sf "$f" "$LLVM_PREFIX/bin/$tool_name"
+            ln -sf "$f" "$TOOLBIN/$tool_name"
+          done
+          for name in lld lld-link ld.lld ld64.lld wasm-ld; do
+            if [ -x "$CONDA_PREFIX/bin/$name" ]; then
+              ln -sf "$CONDA_PREFIX/bin/$name" "$LLD_PREFIX/bin/$name"
+            fi
+          done
+
+          # Some build scripts hardcode /opt/homebrew/opt; make both prefixes reachable.
+          sudo mkdir -p /opt/homebrew/opt 2>/dev/null || true
+          sudo ln -sfn "$LLVM_PREFIX" /opt/homebrew/opt/llvm 2>/dev/null || true
+          sudo ln -sfn "$LLD_PREFIX" /opt/homebrew/opt/lld 2>/dev/null || true
+
+          for name in bison yacc flex unifdef dtc fdtget fdtput glslang glslangValidator m4; do
+            if [ -x "$CONDA_PREFIX/bin/$name" ]; then
+              ln -sf "$CONDA_PREFIX/bin/$name" "$TOOLBIN/$name"
+            fi
+          done
+          for f in "$HOME/mtools/bin"/*; do
+            if [ -x "$f" ]; then
+              ln -sf "$f" "$TOOLBIN/$(basename "$f")"
+            fi
+          done
+          ln -sf "$IPSW_BIN" "$TOOLBIN/ipsw"
+
+          # Build scripts call `brew --prefix llvm`/`lld`; return the compatible prefixes.
+          cat > "$TOOLBIN/brew" <<'SH'
+          #!/bin/sh
+          if [ "$#" -eq 2 ] && [ "$1" = "--prefix" ]; then
+            case "$2" in
+              llvm) echo /usr/local/opt/llvm; exit 0 ;;
+              lld) echo /usr/local/opt/lld; exit 0 ;;
+            esac
+          fi
+          exec /usr/local/bin/brew "$@"
+          SH
+          chmod +x "$TOOLBIN/brew"
+
+          {
+            echo "$TOOLBIN"
+            echo "$HOME/.cargo/bin"
+          } >> "$GITHUB_PATH"
+
           for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
             ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
           done
@@ -310,27 +386,37 @@ jobs:
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
 
-          echo "=== tools: checking preinstalled Rust/cargo and ensuring rust-src ==="
-          command -v cargo && cargo --version && rustc --version
-          rustup component list --installed | grep -q '^rust-src' || rustup component add rust-src
-          rustup component list --installed | grep -q '^rust-src'
-          echo "=== tools: preflight required build tools ==="
-          for t in clang llvm-nm llvm-objcopy llvm-as bison glslangValidator; do
-            command -v "$t" || { echo "missing required tool: $t" >&2; exit 1; }
-          done
-          bison --version | head -1
+          RUST_CHANNEL="stable"
+          if [ -f "NativeMetal/rust-toolchain.toml" ]; then
+            PARSED=$(python3 - <<'PY'
+          import tomllib
+          from pathlib import Path
+          tc = tomllib.loads(Path('NativeMetal/rust-toolchain.toml').read_text()).get('toolchain', {})
+          print(tc.get('channel', 'stable'))
+          PY
+            )
+            [ -n "$PARSED" ] && RUST_CHANNEL="$PARSED"
+          fi
+          rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
+          rustup default "$RUST_CHANNEL"
 
           # Fail fast, naming the tool, before building.
+          export PATH="$TOOLBIN:$PATH"
           ok=1
-          for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
-                   mformat mcopy ipsw unifdef zstd cargo glslangValidator; do
+          for t in xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
+                   mformat mcopy ipsw unifdef zstd bison flex glslangValidator; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
           done
-          for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+          for t in llvm-as llvm-nm llvm-objcopy llvm-objdump llvm-ar llvm-rc llvm-lib llvm-readelf llvm-size llvm-mc; do
+            command -v "$t" >/dev/null || { echo "missing LLVM tool on PATH: $t"; ok=0; }
+          done
+          for t in clang llvm-lib llvm-rc llvm-nm llvm-objcopy lld-link; do
             [ -x "$TOOLCHAIN_DIR/$t" ] || { echo "missing LLVM tool: $t"; ok=0; }
           done
-          [ "$ok" = 1 ]
-
+          [ "$ok" = 1 ] || exit 1
+          "$TOOLCHAIN_DIR/clang" --version
+          "$LLVM_PREFIX/bin/llvm-as" --version
+          "$TOOLCHAIN_DIR/lld-link" --version
       - name: platform seed
         id: seed-key
         env:

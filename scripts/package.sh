@@ -270,7 +270,17 @@ fi
 WIFI_FETCH="$DEVICE/drivers/Ath12kWifi/tools/fetch-sources.py"
 if [ "$NO_DEPS" = 0 ] && [ -f "$WIFI_FETCH" ]; then
   if [ ! -d "$DEVICE/drivers/Ath12kWifi/deps/linux" ]; then
-    python3 "$WIFI_FETCH"
+    wifi_ok=0
+    for attempt in 1 2 3 4 5; do
+      rm -rf "$DEVICE/drivers/Ath12kWifi/deps/linux"
+      if python3 "$WIFI_FETCH"; then
+        wifi_ok=1
+        break
+      fi
+      echo "warning: Ath12kWifi source fetch attempt $attempt failed; retrying" >&2
+      sleep $((attempt * 5))
+    done
+    [ "$wifi_ok" = 1 ] || { echo "Ath12kWifi source fetch failed after 5 attempts" >&2; exit 1; }
   fi
 fi
 
