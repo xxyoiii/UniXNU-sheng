@@ -274,7 +274,9 @@ jobs:
           if [ -x "$LLVM_PREFIX/bin/lld-link" ]; then
             LLD_PREFIX="$LLVM_PREFIX"
           else
-            brew install lld@20
+            # Ignore build dependencies here: preinstalled llvm@20/zstd satisfy the
+            # bottle, while upgrading cmake from source would add ~30 minutes.
+            brew install --ignore-dependencies lld@20
             LLD_PREFIX=$(brew --prefix lld@20)
           fi
           # ipsw + glslang: shipped as compressed prebuilt binaries in ci-tools/ so
