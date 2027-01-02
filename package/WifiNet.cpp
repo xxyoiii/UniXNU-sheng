@@ -938,8 +938,6 @@ int apple80211(bool set, apple80211req &rq) {
         zero_secret(kbuf, sizeof kbuf);
       }
       return 0; }
-    case kLocale: case kCountryCode: case kAuthType: return 0;
-    case kAbortScan: return 0;   // accepted; a running scan still runs to its end (seconds) and reports it
     case kAbortScan:
       __atomic_store_n(&gScanPending.active, 0u, __ATOMIC_RELEASE);
       gScanPending.success = false;
