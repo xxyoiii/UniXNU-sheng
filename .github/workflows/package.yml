@@ -307,8 +307,10 @@ jobs:
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
 
-          echo "=== tools: checking preinstalled Rust/cargo ==="
+          echo "=== tools: checking preinstalled Rust/cargo and ensuring rust-src ==="
           command -v cargo && cargo --version && rustc --version
+          rustup component list --installed | grep -q '^rust-src' || rustup component add rust-src
+          rustup component list --installed | grep -q '^rust-src'
 
           # Fail fast, naming the tool, before building.
           ok=1
