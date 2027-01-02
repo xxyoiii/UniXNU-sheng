@@ -270,6 +270,7 @@ jobs:
           # compile LLVM from source for hours. Install only small missing tools.
           brew install dtc mtools unifdef
           LLVM_PREFIX=$(brew --prefix llvm@20)
+          UNIFDEF_PREFIX=$(brew --prefix unifdef)
           if [ -x "$LLVM_PREFIX/bin/lld-link" ]; then
             LLD_PREFIX="$LLVM_PREFIX"
           else
@@ -290,12 +291,14 @@ jobs:
             https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-macos-universal-release.tar.gz
           mkdir -p "$RUNNER_TEMP/glslang"
           tar xzf "$RUNNER_TEMP/glslang.tar.gz" -C "$RUNNER_TEMP/glslang"
-          # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
+          # Make the freshly installed tools visible both to this step's checks and to later steps.
+          export PATH="$HOME/.cargo/bin:$TOOLS_BIN:$RUNNER_TEMP/glslang/bin:$LLD_PREFIX/bin:$UNIFDEF_PREFIX/bin:$PATH"
           {
             echo "$HOME/.cargo/bin"
             echo "$TOOLS_BIN"
             echo "$RUNNER_TEMP/glslang/bin"
             echo "$LLD_PREFIX/bin"
+            echo "$UNIFDEF_PREFIX/bin"
           } >> "$GITHUB_PATH"
           TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
           mkdir -p "$TOOLCHAIN_DIR"
