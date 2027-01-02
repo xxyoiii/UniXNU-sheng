@@ -268,7 +268,7 @@ jobs:
           # rustup, zstd, openssl@3, pkgconf and Go. Do NOT install unversioned
           # llvm/lld/cmake/... here: Homebrew has no x86_64 Tahoe bottles and would
           # compile LLVM from source for hours. Install only small missing tools.
-          brew install dtc mtools unifdef glslang
+          brew install dtc mtools unifdef
           LLVM_PREFIX=$(brew --prefix llvm@20)
           if [ -x "$LLVM_PREFIX/bin/lld-link" ]; then
             LLD_PREFIX="$LLVM_PREFIX"
@@ -276,12 +276,25 @@ jobs:
             brew install lld@20
             LLD_PREFIX=$(brew --prefix lld@20)
           fi
-          # ipsw: build from source with the preinstalled Go toolchain.
-          GOBIN="$HOME/go/bin" go install github.com/blacktop/ipsw/cmd/ipsw@latest
+          # ipsw: use the official prebuilt x86_64 binary (no Go toolchain needed).
+          TOOLS_BIN="$RUNNER_TEMP/tools/bin"
+          mkdir -p "$TOOLS_BIN"
+          curl -fsSL -o "$RUNNER_TEMP/ipsw.tar.gz" \
+            https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64_extras.tar.gz
+          echo "8568e0fad7b078b34e00f137959097f1f1b652e46b159983a044707f365a02e4  $RUNNER_TEMP/ipsw.tar.gz" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/ipsw"
+          tar xzf "$RUNNER_TEMP/ipsw.tar.gz" -C "$RUNNER_TEMP/ipsw"
+          cp "$RUNNER_TEMP/ipsw/ipsw" "$TOOLS_BIN/ipsw"
+          # glslang: official prebuilt universal binary; avoid compiling spirv-tools from source.
+          curl -fsSL -o "$RUNNER_TEMP/glslang.tar.gz" \
+            https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-macos-universal-release.tar.gz
+          mkdir -p "$RUNNER_TEMP/glslang"
+          tar xzf "$RUNNER_TEMP/glslang.tar.gz" -C "$RUNNER_TEMP/glslang"
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
             echo "$HOME/.cargo/bin"
-            echo "$HOME/go/bin"
+            echo "$TOOLS_BIN"
+            echo "$RUNNER_TEMP/glslang/bin"
             echo "$LLD_PREFIX/bin"
           } >> "$GITHUB_PATH"
           TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
