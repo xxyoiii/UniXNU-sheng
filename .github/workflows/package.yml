@@ -280,14 +280,16 @@ jobs:
           # ipsw: use the official prebuilt x86_64 binary (no Go toolchain needed).
           TOOLS_BIN="$RUNNER_TEMP/tools/bin"
           mkdir -p "$TOOLS_BIN"
-          curl -fsSL -o "$RUNNER_TEMP/ipsw.tar.gz" \
+          echo "=== tools: fetching prebuilt ipsw ==="
+          curl -fsSL --connect-timeout 20 --max-time 240 --retry 2 --retry-delay 2 -o "$RUNNER_TEMP/ipsw.tar.gz" \
             https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64_extras.tar.gz
           echo "8568e0fad7b078b34e00f137959097f1f1b652e46b159983a044707f365a02e4  $RUNNER_TEMP/ipsw.tar.gz" | shasum -a 256 -c -
           mkdir -p "$RUNNER_TEMP/ipsw"
           tar xzf "$RUNNER_TEMP/ipsw.tar.gz" -C "$RUNNER_TEMP/ipsw"
           cp "$RUNNER_TEMP/ipsw/ipsw" "$TOOLS_BIN/ipsw"
           # glslang: official prebuilt universal binary; avoid compiling spirv-tools from source.
-          curl -fsSL -o "$RUNNER_TEMP/glslang.tar.gz" \
+          echo "=== tools: fetching prebuilt glslang ==="
+          curl -fsSL --connect-timeout 20 --max-time 240 --retry 2 --retry-delay 2 -o "$RUNNER_TEMP/glslang.tar.gz" \
             https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-macos-universal-release.tar.gz
           mkdir -p "$RUNNER_TEMP/glslang"
           tar xzf "$RUNNER_TEMP/glslang.tar.gz" -C "$RUNNER_TEMP/glslang"
@@ -321,8 +323,14 @@ jobs:
             )
             [ -n "$PARSED" ] && RUST_CHANNEL="$PARSED"
           fi
-          rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
+          echo "=== tools: checking Rust toolchain $RUST_CHANNEL ==="
+          rustup toolchain list || true
+          if ! rustup toolchain list | grep -q "^${RUST_CHANNEL}"; then
+            rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
+          fi
           rustup default "$RUST_CHANNEL"
+          rustup component list --installed --toolchain "$RUST_CHANNEL" | grep -q '^rust-src' || \
+            rustup component add rust-src --toolchain "$RUST_CHANNEL"
 
           # Fail fast, naming the tool, before building.
           ok=1
