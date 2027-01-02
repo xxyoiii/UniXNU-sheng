@@ -268,8 +268,9 @@ jobs:
           # rustup, zstd, openssl@3, pkgconf and Go. Do NOT install unversioned
           # llvm/lld/cmake/... here: Homebrew has no x86_64 Tahoe bottles and would
           # compile LLVM from source for hours. Install only small missing tools.
-          brew install dtc mtools unifdef
+          brew install dtc mtools unifdef bison
           LLVM_PREFIX=$(brew --prefix llvm@20)
+          BISON_PREFIX=$(brew --prefix bison)
           UNIFDEF_PREFIX=$(brew --prefix unifdef)
           if [ -x "$LLVM_PREFIX/bin/lld-link" ]; then
             LLD_PREFIX="$LLVM_PREFIX"
@@ -290,10 +291,12 @@ jobs:
           chmod +x "$TOOLS_BIN/glslang"
           ln -sf glslang "$TOOLS_BIN/glslangValidator"
           # Make the freshly installed tools visible both to this step's checks and to later steps.
-          export PATH="$HOME/.cargo/bin:$TOOLS_BIN:$LLD_PREFIX/bin:$UNIFDEF_PREFIX/bin:$PATH"
+          export PATH="$HOME/.cargo/bin:$TOOLS_BIN:$LLVM_PREFIX/bin:$BISON_PREFIX/bin:$LLD_PREFIX/bin:$UNIFDEF_PREFIX/bin:$PATH"
           {
             echo "$HOME/.cargo/bin"
             echo "$TOOLS_BIN"
+            echo "$LLVM_PREFIX/bin"
+            echo "$BISON_PREFIX/bin"
             echo "$LLD_PREFIX/bin"
             echo "$UNIFDEF_PREFIX/bin"
           } >> "$GITHUB_PATH"
@@ -311,6 +314,11 @@ jobs:
           command -v cargo && cargo --version && rustc --version
           rustup component list --installed | grep -q '^rust-src' || rustup component add rust-src
           rustup component list --installed | grep -q '^rust-src'
+          echo "=== tools: preflight required build tools ==="
+          for t in clang llvm-nm llvm-objcopy llvm-as bison glslangValidator; do
+            command -v "$t" || { echo "missing required tool: $t" >&2; exit 1; }
+          done
+          bison --version | head -1
 
           # Fail fast, naming the tool, before building.
           ok=1
