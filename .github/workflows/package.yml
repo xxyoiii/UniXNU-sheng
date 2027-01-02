@@ -277,28 +277,21 @@ jobs:
             brew install lld@20
             LLD_PREFIX=$(brew --prefix lld@20)
           fi
-          # ipsw: use the official prebuilt x86_64 binary (no Go toolchain needed).
+          # ipsw + glslang: shipped as compressed prebuilt binaries in ci-tools/ so
+          # the build does not depend on slow/flaky GitHub release-asset downloads.
           TOOLS_BIN="$RUNNER_TEMP/tools/bin"
           mkdir -p "$TOOLS_BIN"
-          echo "=== tools: fetching prebuilt ipsw ==="
-          curl -fsSL --connect-timeout 20 --max-time 240 --retry 2 --retry-delay 2 -o "$RUNNER_TEMP/ipsw.tar.gz" \
-            https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64_extras.tar.gz
-          echo "8568e0fad7b078b34e00f137959097f1f1b652e46b159983a044707f365a02e4  $RUNNER_TEMP/ipsw.tar.gz" | shasum -a 256 -c -
-          mkdir -p "$RUNNER_TEMP/ipsw"
-          tar xzf "$RUNNER_TEMP/ipsw.tar.gz" -C "$RUNNER_TEMP/ipsw"
-          cp "$RUNNER_TEMP/ipsw/ipsw" "$TOOLS_BIN/ipsw"
-          # glslang: official prebuilt universal binary; avoid compiling spirv-tools from source.
-          echo "=== tools: fetching prebuilt glslang ==="
-          curl -fsSL --connect-timeout 20 --max-time 240 --retry 2 --retry-delay 2 -o "$RUNNER_TEMP/glslang.tar.gz" \
-            https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-macos-universal-release.tar.gz
-          mkdir -p "$RUNNER_TEMP/glslang"
-          tar xzf "$RUNNER_TEMP/glslang.tar.gz" -C "$RUNNER_TEMP/glslang"
+          echo "=== tools: installing bundled prebuilt ipsw/glslang ==="
+          gzip -dc "$(pwd)/ci-tools/ipsw.gz" > "$TOOLS_BIN/ipsw"
+          chmod +x "$TOOLS_BIN/ipsw"
+          gzip -dc "$(pwd)/ci-tools/glslang.gz" > "$TOOLS_BIN/glslang"
+          chmod +x "$TOOLS_BIN/glslang"
+          ln -sf glslang "$TOOLS_BIN/glslangValidator"
           # Make the freshly installed tools visible both to this step's checks and to later steps.
-          export PATH="$HOME/.cargo/bin:$TOOLS_BIN:$RUNNER_TEMP/glslang/bin:$LLD_PREFIX/bin:$UNIFDEF_PREFIX/bin:$PATH"
+          export PATH="$HOME/.cargo/bin:$TOOLS_BIN:$LLD_PREFIX/bin:$UNIFDEF_PREFIX/bin:$PATH"
           {
             echo "$HOME/.cargo/bin"
             echo "$TOOLS_BIN"
-            echo "$RUNNER_TEMP/glslang/bin"
             echo "$LLD_PREFIX/bin"
             echo "$UNIFDEF_PREFIX/bin"
           } >> "$GITHUB_PATH"
@@ -312,30 +305,13 @@ jobs:
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
 
-          RUST_CHANNEL="stable"
-          if [ -f "NativeMetal/rust-toolchain.toml" ]; then
-            PARSED=$(python3 - <<'PY'
-          import tomllib
-          from pathlib import Path
-          tc = tomllib.loads(Path('NativeMetal/rust-toolchain.toml').read_text()).get('toolchain', {})
-          print(tc.get('channel', 'stable'))
-          PY
-            )
-            [ -n "$PARSED" ] && RUST_CHANNEL="$PARSED"
-          fi
-          echo "=== tools: checking Rust toolchain $RUST_CHANNEL ==="
-          rustup toolchain list || true
-          if ! rustup toolchain list | grep -q "^${RUST_CHANNEL}"; then
-            rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
-          fi
-          rustup default "$RUST_CHANNEL"
-          rustup component list --installed --toolchain "$RUST_CHANNEL" | grep -q '^rust-src' || \
-            rustup component add rust-src --toolchain "$RUST_CHANNEL"
+          echo "=== tools: checking preinstalled Rust/cargo ==="
+          command -v cargo && cargo --version && rustc --version
 
           # Fail fast, naming the tool, before building.
           ok=1
           for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
-                   mformat mcopy ipsw unifdef zstd; do
+                   mformat mcopy ipsw unifdef zstd cargo glslangValidator; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
           done
           for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
