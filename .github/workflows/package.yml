@@ -284,9 +284,9 @@ jobs:
           TOOLS_BIN="$RUNNER_TEMP/tools/bin"
           mkdir -p "$TOOLS_BIN"
           echo "=== tools: installing bundled prebuilt ipsw/glslang ==="
-          gzip -dc "$(pwd)/ci-tools/ipsw.gz" > "$TOOLS_BIN/ipsw"
+          gzip -dc "$(pwd)/device/ci-tools/ipsw.gz" > "$TOOLS_BIN/ipsw"
           chmod +x "$TOOLS_BIN/ipsw"
-          gzip -dc "$(pwd)/ci-tools/glslang.gz" > "$TOOLS_BIN/glslang"
+          gzip -dc "$(pwd)/device/ci-tools/glslang.gz" > "$TOOLS_BIN/glslang"
           chmod +x "$TOOLS_BIN/glslang"
           ln -sf glslang "$TOOLS_BIN/glslangValidator"
           # Make the freshly installed tools visible both to this step's checks and to later steps.
